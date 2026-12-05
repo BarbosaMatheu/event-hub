@@ -1,6 +1,7 @@
 # EventHub
 
 [![CI](https://github.com/BarbosaMatheu/event-hub/actions/workflows/ci.yml/badge.svg)](https://github.com/BarbosaMatheu/event-hub/actions/workflows/ci.yml)
+[![CodeQL](https://github.com/BarbosaMatheu/event-hub/actions/workflows/codeql.yml/badge.svg)](https://github.com/BarbosaMatheu/event-hub/actions/workflows/codeql.yml)
 ![Java](https://img.shields.io/badge/Java-21-orange)
 ![Spring Boot](https://img.shields.io/badge/Spring%20Boot-4-6DB33F)
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-336791)
@@ -41,7 +42,8 @@ The first start loads a demo catalogue. A demo administrator is created for you:
 **`admin` / `Admin@12345`** (local demo defaults, see `.env.example` to change them).
 Anyone can register a regular account from the UI.
 
-> Port 5432 busy? Stop your local PostgreSQL, the compose database binds `127.0.0.1:5432`.
+> The containerised database is published on `127.0.0.1:5433` (not 5432), so it never clashes with a
+> PostgreSQL installed on your machine. Change it with `POSTGRES_HOST_PORT`.
 
 ---
 
@@ -151,6 +153,8 @@ validation errors. Unknown sort fields, malformed JSON and bad parameters are cl
 - The JWT secret has **no default** and must be ≥ 32 characters: the app refuses to start otherwise.
 - Users are re-loaded on every request, so a deleted account loses access immediately.
 - Other users' orders look exactly like orders that do not exist (404).
+- The web container sends a strict Content-Security-Policy (no inline scripts) and the usual
+  security headers; CodeQL scans the Java and TypeScript code on every push.
 
 **8. Time handled explicitly.**
 All "now" logic goes through an injected `Clock` (deterministic tests, configurable zone). Event
@@ -201,11 +205,12 @@ Event search parameters: `search`, `categoryId`, `minPrice`, `maxPrice`, `from`,
 | Domain & service unit tests | stock rules, state machine, locking order, ownership, expiry, rate limiter, JWT | JUnit 5, Mockito |
 | Integration tests | Flyway migrations + JPA mappings on a **real PostgreSQL**, DB-level constraints | Testcontainers |
 | API tests | the real HTTP stack end to end: auth, permissions, validation, search, purchase flow, **12 concurrent buyers for 5 tickets**, order expiry | Testcontainers + JDK `HttpClient` |
-| Frontend unit tests | formatting, validation, JWT parsing, pagination helpers | Vitest |
+| Frontend unit tests | formatting, validation, JWT parsing, pagination, error messages | Vitest |
+| Browser E2E | 23 real user flows (browse, search, sign up, reserve, pay, cancel, admin) against the **whole stack in Docker** | Playwright |
 
-The backend has **134** test methods and the frontend **29** test cases. CI also type-checks the
-frontend (TypeScript strict), builds both apps, builds the Docker images and uploads the
-JaCoCo coverage report.
+The backend has **135** test methods, the frontend **33** unit tests and **23** browser E2E tests. CI also type-checks the
+frontend (TypeScript strict), builds both apps, starts the full Docker stack for the E2E tests,
+runs CodeQL and publishes the JaCoCo coverage summary.
 
 ```bash
 # backend (the integration tests need Docker running)
@@ -213,6 +218,10 @@ cd backend && ./mvnw verify          # coverage: target/site/jacoco/index.html
 
 # frontend
 cd frontend && npm install && npm test && npm run typecheck
+
+# browser end-to-end tests (the stack must be running)
+docker compose up -d --build --wait
+cd frontend && npx playwright install chromium && npm run e2e
 ```
 
 ---
@@ -225,6 +234,7 @@ docker compose up -d postgres-db
 
 # 2. backend  (profile "dev": demo data + admin/Admin@12345, verbose logs)
 cd backend
+export SPRING_DATASOURCE_URL=jdbc:postgresql://localhost:5433/eventhub_db
 export SPRING_DATASOURCE_PASSWORD=postgrespassword
 export JWT_SECRET=a-local-secret-with-at-least-32-characters
 ./mvnw spring-boot:run               # Windows PowerShell: $env:VAR="..." ; .\mvnw.cmd spring-boot:run
@@ -246,7 +256,7 @@ and `.env.example`. Profiles: `dev` (default locally) and `prod` (used by Docker
 │   ├── src/main/java/.../{config,controllers,services,models,repositories,dtos,exceptions,jobs,utils}
 │   ├── src/main/resources/db/migration/   Flyway V1..V9
 │   └── src/test/java/...                  unit, integration and API tests
-├── frontend/           React + TypeScript SPA (Vite, Tailwind), nginx Dockerfile
+├── frontend/           React + TypeScript SPA (Vite, Tailwind), nginx Dockerfile, Playwright E2E in e2e/
 ├── docker-compose.yml  db + api + web
 ├── .github/            CI workflow, Dependabot
 └── docs/               place for screenshots and diagrams
@@ -265,5 +275,5 @@ Honest list of what this project deliberately does not do (yet):
   handling money would use an httpOnly cookie plus CSRF protection and refresh tokens.
 - No e-mail confirmations, no image upload (events take an image URL), one event per checkout in the UI
   (the API already supports several).
-- No browser end-to-end tests (Playwright) and no metrics/tracing dashboards yet.
+- No metrics/tracing dashboards yet (health checks and request-id logging only).
 - Deployment: the images are production-shaped; the next step is running them on AWS (ECS/RDS) with the same pipeline.

@@ -33,6 +33,13 @@ jobs:
       - name: Build and test
         run: mvn -B -ntp verify
 
+      - name: Coverage summary
+        if: always()
+        run: |
+          if [ -f target/site/jacoco/jacoco.csv ]; then
+            awk -F, 'NR>1 { missed+=$8; covered+=$9 } END { if (missed+covered>0) printf "### Backend line coverage: %.1f%% (%d of %d lines)\n", 100*covered/(missed+covered), covered, missed+covered }' target/site/jacoco/jacoco.csv >> "$GITHUB_STEP_SUMMARY"
+          fi
+
       - name: Upload test and coverage reports
         if: always()
         uses: actions/upload-artifact@v4
@@ -69,11 +76,47 @@ jobs:
       - name: Production build
         run: npm run build
 
-  docker:
-    name: Docker images build
+  # Builds all Docker images, starts the WHOLE stack (browser -> nginx -> API -> PostgreSQL)
+  # and drives it with a real browser. This replaces a plain "docker build" check: if the images
+  # did not build, this job fails too.
+  e2e:
+    name: End-to-end (full stack in Docker + Playwright)
     needs: [backend, frontend]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Build all images
-        run: docker compose build
+
+      - name: Start the stack
+        run: docker compose up -d --build --wait --wait-timeout 300
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install dependencies and the browser
+        working-directory: frontend
+        run: |
+          if [ -f package-lock.json ]; then npm ci; else npm install; fi
+          npx playwright install --with-deps chromium
+
+      - name: Run the end-to-end tests
+        working-directory: frontend
+        run: npm run e2e
+
+      - name: Upload the Playwright report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: |
+            frontend/playwright-report
+            frontend/test-results
+          if-no-files-found: ignore
+
+      - name: Show container logs on failure
+        if: failure()
+        run: docker compose logs --no-color --tail 200
+
+      - name: Stop the stack
+        if: always()
+        run: docker compose down -v

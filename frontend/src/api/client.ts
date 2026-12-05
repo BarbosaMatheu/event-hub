@@ -1,3 +1,4 @@
+import { fallbackMessage } from '../utils/httpErrors';
 import type { FieldViolation } from './types';
 
 const BASE_URL = import.meta.env.VITE_API_URL ?? '/api/v1';
@@ -89,7 +90,7 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
     if (response.status === 401 && token && unauthorizedHandler) unauthorizedHandler();
     throw new ApiError(
       response.status,
-      body.message ?? `Request failed (${response.status})`,
+      body.message ?? fallbackMessage(response.status),
       body.violations ?? [],
       requestId,
     );
